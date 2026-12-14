@@ -136,6 +136,23 @@ if [ "$code" != "401" ]; then
 fi
 echo "==> unauthenticated /tasks -> $code"
 
+# rendererReady only says the renderer has booted. SP's renderer then answers
+# every routed request 503 APP_NOT_READY until its data has loaded
+# (LocalRestApiRouterService), so seeding straight after rendererReady races
+# that load. It lost on a runner where the first /health poll was already ready.
+loaded=""
+for i in $(seq 1 "$READY_TIMEOUT"); do
+    tasks_code="$(curl -s -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer $TOKEN" "$BASE/tasks")"
+    if [ "$tasks_code" = "200" ]; then
+        loaded="$i"
+        break
+    fi
+    sleep 1
+done
+[ -n "$loaded" ] || fail_env "app data not loaded after ${READY_TIMEOUT}s (GET /tasks -> $tasks_code)"
+echo "==> app data loaded (poll $loaded)"
+
 # A fresh profile has no tasks, and the live suite deliberately refuses to pass
 # against an empty store. Writes are safe here: this profile is created above
 # and thrown away with the runner.
@@ -156,8 +173,9 @@ api() {
 
 task_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])' 2>/dev/null; }
 
-parent="$(api POST /tasks '{"title":"Upstream live check: parent","notes":"seeded by upstream-live-check.sh","timeEstimate":3600000,"timeSpent":600000}' | task_id)"
-[ -n "$parent" ] || fail_env "could not seed a task"
+seed="$(api POST /tasks '{"title":"Upstream live check: parent","notes":"seeded by upstream-live-check.sh","timeEstimate":3600000,"timeSpent":600000}')"
+parent="$(task_id <<<"$seed")"
+[ -n "$parent" ] || fail_env "could not seed a task: $seed"
 api POST /tasks "{\"title\":\"Upstream live check: subtask\",\"parentId\":\"$parent\"}" >/dev/null
 
 api POST /tasks '{"title":"Upstream live check: completed","isDone":true}' >/dev/null

@@ -92,14 +92,21 @@ jobs:
 
       - name: Run the live suite against it
         id: live
-        run: ./scripts/upstream-live-check.sh "$GITHUB_WORKSPACE/sp"
+        # The step still fails on any nonzero exit; the code is recorded so the
+        # next step can tell a real failure (1) from the environment (2).
+        run: |
+          rc=0
+          ./scripts/upstream-live-check.sh "$GITHUB_WORKSPACE/sp" || rc=$?
+          echo "exit-code=$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
 
       - name: Report a real failure
-        # Only when the suite itself failed. The script exits 2 when the
-        # environment never came up, which says nothing about the bridge, and
-        # a failed SP build never reaches this step at all — neither should
-        # open an issue, or the signal becomes noise nobody reads.
-        if: failure() && steps.live.conclusion == 'failure' && steps.build.conclusion == 'success'
+        # Only when the suite itself failed, which the script signals with
+        # exit 1. It exits 2 when the environment never came up, which says
+        # nothing about the bridge, and a failed SP build never reaches the
+        # live step at all — neither should open an issue, or the signal
+        # becomes noise nobody reads.
+        if: failure() && steps.live.outputs.exit-code == '1' && steps.build.conclusion == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET: ${{ matrix.target }}
@@ -132,4 +139,6 @@ jobs:
         with:
           name: sp-log-${{ matrix.target }}
           path: sp/.ci-sp.log
+          # The log is a dotfile, which upload-artifact skips by default.
+          include-hidden-files: true
           if-no-files-found: ignore
